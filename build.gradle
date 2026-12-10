@@ -1,0 +1,4 @@
+// Top-level build file. The only plugin we need is Android's own build plugin.
+plugins {
+    id 'com.android.application' version '8.9.1' apply false
+}
