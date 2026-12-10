@@ -27,6 +27,7 @@ class HallEffects {
     private EnvironmentalReverb reverb;
     private PresetReverb presetReverb;
     private Virtualizer virtualizer;
+    private String reverbError = "";
 
     HallEffects(int session) {
         this.session = session;
@@ -36,7 +37,7 @@ class HallEffects {
         catch (Exception e) {
             Log.w(TAG, "EnvironmentalReverb not available, trying PresetReverb", e);
             try { presetReverb = new PresetReverb(PRIORITY, session); }
-            catch (Exception e2) { Log.w(TAG, "PresetReverb not available", e2); }
+            catch (Exception e2) { Log.w(TAG, "PresetReverb not available", e2); reverbError = String.valueOf(e2.getMessage()); }
         }
         try { virtualizer = new Virtualizer(PRIORITY, session); }
         catch (Exception e) { Log.w(TAG, "Virtualizer not available", e); }
@@ -70,11 +71,12 @@ class HallEffects {
                     reverb.setReverbDelay(REVERB_DELAY[s.mode]);
                     // Brightness: how fast high notes fade compared to low notes (300..1500 permille)
                     reverb.setDecayHFRatio((short) (300 + s.brightness * 12));
-                    // Hall amount: -2500 mB (quiet echoes) .. 0 mB (strong echoes)
-                    short level = (short) (-2500 + s.amount * 25);
+                    // Hall amount (stronger than version 1, which was too quiet):
+                    // early echoes -2000..+500 mB, reverb tail -1500..+1500 mB
                     reverb.setRoomLevel((short) 0);
-                    reverb.setReflectionsLevel(level);
-                    reverb.setReverbLevel(level);
+                    reverb.setRoomHFLevel((short) (-1500 + s.brightness * 15));
+                    reverb.setReflectionsLevel((short) (-2000 + s.amount * 25));
+                    reverb.setReverbLevel((short) (-1500 + s.amount * 30));
                     reverb.setDiffusion((short) 1000);
                     reverb.setDensity((short) 1000);
                 }
@@ -98,6 +100,24 @@ class HallEffects {
                 virtualizer.setEnabled(s.on && s.width > 0);
             } catch (Exception e) { Log.w(TAG, "Virtualizer apply failed", e); }
         }
+    }
+
+    /** A plain-words report of which effects this phone allows, shown on screen. */
+    String report() {
+        String hall;
+        if (reverb != null) hall = "Environmental reverb, " + state(reverb);
+        else if (presetReverb != null) hall = "Preset reverb (Large hall), " + state(presetReverb);
+        else hall = "NOT supported on this phone" + (reverbError.isEmpty() ? "" : " (" + reverbError + ")");
+        return "Hall reverb: " + hall
+                + "\nBass/treble: " + (eq == null ? "not supported" : state(eq))
+                + "\nSpaciousness: " + (virtualizer == null ? "not supported" : state(virtualizer));
+    }
+
+    private static String state(android.media.audiofx.AudioEffect e) {
+        try {
+            if (!e.hasControl()) return "BLOCKED by another sound app (turn off Dolby / sound effects / other equalizers)";
+            return e.getEnabled() ? "working" : "off";
+        } catch (Exception x) { return "error"; }
     }
 
     void release() {

@@ -25,6 +25,7 @@ public class EffectService extends Service {
     static EffectService instance;          // so the screen can talk to the running service
     static Runnable uiListener;             // the screen sets this to hear about changes
     static String lastApp = "";
+    private HallEffects lastFx;             // the most recently connected music stream
 
     private static final String CHANNEL = "hall";
     private final Map<Integer, HallEffects> sessions = new HashMap<>();
@@ -41,10 +42,12 @@ public class EffectService extends Service {
                     sessions.put(sid, h);
                     h.apply(Settings.load(EffectService.this));
                 }
+                lastFx = sessions.get(sid);
                 lastApp = pkg == null ? "a music app" : pkg;
             } else {
                 HallEffects h = sessions.remove(sid);
                 if (h != null) h.release();
+                if (h == lastFx) lastFx = null;
             }
             tellUi();
         }
@@ -96,6 +99,13 @@ public class EffectService extends Service {
     }
 
     int connectedCount() { return sessions.size(); }
+
+    /** Which effects are really working on the music app's sound. */
+    String report() {
+        if (lastFx != null) return lastFx.report();
+        if (global != null) return global.report();
+        return "";
+    }
 
     private void tellUi() { Runnable r = uiListener; if (r != null) r.run(); }
 

@@ -7,6 +7,11 @@ import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.media.AudioAttributes;
+import android.media.AudioFormat;
+import android.media.AudioTrack;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -31,6 +36,12 @@ public class MainActivity extends Activity {
     private TextView status;
     private Button power;
     private final Button[] modeButtons = new Button[4];
+    private TextView report, testReport;
+    private AudioTrack testTrack;
+    private HallEffects testFx;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable hallOnStep = () -> { if (testFx != null) { testFx.apply(s); testReport.setText("Now WITH the hall:\n" + testFx.report()); } };
+    private final Runnable stopStep = this::stopTest;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -51,6 +62,9 @@ public class MainActivity extends Activity {
         status = text("", 15, SOFT, false);
         status.setPadding(0, dp(6), 0, dp(14));
         col.addView(status);
+        report = text("", 13, SOFT, false);
+        report.setPadding(0, 0, 0, dp(14));
+        col.addView(report);
 
         power = bigButton("");
         power.setOnClickListener(v -> { s.on = !s.on; changed(); });
@@ -84,6 +98,17 @@ public class MainActivity extends Activity {
         legacy.setPadding(0, dp(12), 0, dp(12));
         legacy.setOnCheckedChangeListener((b, c) -> { s.legacy = c; changed(); });
         col.addView(legacy);
+
+        col.addView(heading("Test on this phone"));
+        col.addView(text("Plays a short tune twice: first plain, then with the hall. "
+                + "If you hear echoes the second time, your phone supports the effect.", 14, SOFT, false));
+        Button test = bigButton("▶ Play test sound");
+        paint(test, false);
+        test.setOnClickListener(v -> runTest());
+        col.addView(test);
+        testReport = text("", 13, SOFT, false);
+        testReport.setPadding(0, dp(8), 0, 0);
+        col.addView(testReport);
 
         TextView tips = text("How to use:\n"
                 + "1. Leave this app open once, then open Spotify and play a song.\n"
@@ -125,9 +150,87 @@ public class MainActivity extends Activity {
         for (int i = 0; i < 4; i++) paint(modeButtons[i], s.mode == i);
         EffectService svc = EffectService.instance;
         int n = svc == null ? 0 : svc.connectedCount();
+        String r = svc == null ? "" : svc.report();
+        report.setText(r);
         if (n > 0) status.setText("Connected to " + niceName(EffectService.lastApp) + " · " + Settings.MODE_NAMES[s.mode]);
         else if (s.legacy) status.setText("Legacy mode: applying to the whole phone");
         else status.setText("Waiting for music… open Spotify and press play");
+    }
+
+    @Override protected void onDestroy() {
+        stopTest();
+        super.onDestroy();
+    }
+
+    // ---------- the test sound: plays a phrase plain, then with the hall ----------
+
+    private void runTest() {
+        stopTest();
+        try {
+            int sr = 44100;
+            short[] pcm = makeTestSound(sr);
+            testTrack = new AudioTrack.Builder()
+                    .setAudioAttributes(new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                    .setAudioFormat(new AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(sr)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build())
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .setBufferSizeInBytes(pcm.length * 2)
+                    .build();
+            testTrack.write(pcm, 0, pcm.length);
+            testFx = new HallEffects(testTrack.getAudioSessionId());
+            Settings plain = Settings.load(this);
+            plain.on = false;
+            testFx.apply(plain);
+            testReport.setText("Playing PLAIN first…");
+            testTrack.play();
+            handler.postDelayed(hallOnStep, 3800);
+            handler.postDelayed(stopStep, 10000);
+        } catch (Exception e) {
+            testReport.setText("Test could not play: " + e.getMessage());
+            stopTest();
+        }
+    }
+
+    private void stopTest() {
+        handler.removeCallbacks(hallOnStep);
+        handler.removeCallbacks(stopStep);
+        if (testTrack != null) { try { testTrack.stop(); } catch (Exception ignored) {} testTrack.release(); testTrack = null; }
+        if (testFx != null) { testFx.release(); testFx = null; }
+    }
+
+    /** Four piano-like notes and a hand clap, repeated twice (at 0 s and 4 s), in stereo. */
+    private static short[] makeTestSound(int sr) {
+        int total = sr * 10;
+        float[] mono = new float[total];
+        double[][] notes = {{0, 261.63}, {0.3, 329.63}, {0.6, 392.0}, {0.9, 523.25}};
+        for (int rep = 0; rep < 2; rep++) {
+            double base = rep * 4.0;
+            for (double[] n : notes) {
+                int s0 = (int) ((base + n[0]) * sr);
+                for (int i = 0; i < sr * 0.5 && s0 + i < total; i++) {
+                    double t = (double) i / sr;
+                    double env = Math.min(1, t / 0.005) * Math.exp(-t * 8);
+                    double f = n[1];
+                    mono[s0 + i] += (float) (0.22 * env * (Math.sin(2 * Math.PI * f * t)
+                            + 0.5 * Math.sin(4 * Math.PI * f * t) + 0.25 * Math.sin(6 * Math.PI * f * t)));
+                }
+            }
+            int c0 = (int) ((base + 1.6) * sr);
+            java.util.Random rnd = new java.util.Random(7);
+            for (int i = 0; i < sr * 0.05; i++) {
+                mono[c0 + i] += (float) ((rnd.nextDouble() * 2 - 1) * 0.7 * Math.exp(-(double) i / sr * 90));
+            }
+        }
+        short[] out = new short[total * 2];
+        for (int i = 0; i < total; i++) {
+            float v = Math.max(-1f, Math.min(1f, mono[i]));
+            out[2 * i] = out[2 * i + 1] = (short) (v * 32000);
+        }
+        return out;
     }
 
     private static String niceName(String pkg) {

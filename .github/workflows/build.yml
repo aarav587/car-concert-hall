@@ -24,6 +24,6 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "build-${{ github.run_number }}" CarConcertHall.apk \
-            --title "Car Concert Hall (build ${{ github.run_number }})" \
+          gh release create "v${{ github.run_number }}" CarConcertHall.apk \
+            --title "Car Concert Hall (update ${{ github.run_number }})" \
             --notes "Open this page on your Android phone, tap CarConcertHall.apk to download, then install it."
